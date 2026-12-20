@@ -563,6 +563,8 @@ RmiConfigureFunctions(
 		goto exit;
     }
 
+    ControllerContext->TouchIrqMask = ControllerContext->FunctionIrqMask[index];
+
     status = RmiChangePage(
         ControllerContext,
         SpbContext,
@@ -714,6 +716,7 @@ RmiConfigureFunctions(
     if (index != ControllerContext->FunctionCount)
     {
         ControllerContext->HasButtons = TRUE;
+        ControllerContext->ButtonIrqMask = ControllerContext->FunctionIrqMask[index];
 
         //
         // TODO: Get configuration data from registry once Synaptics
@@ -762,14 +765,33 @@ RmiConfigureFunctions(
         &controlF01);	
 
     //
-    // Write settings to controller
+    // Enable the discovered F12 touch interrupt (and F01 status interrupt)
+    // dynamically rather than relying on a hardcoded PDT bitmask.
     //
-    status = SpbWriteDataSynchronously(
-        SpbContext,
-        ControllerContext->Descriptors[index].ControlBase,
-        &controlF01,
-        sizeof(controlF01)
-        );
+    if (ControllerContext->TouchIrqMask != 0)
+    {
+        controlF01.InterruptEnable = (BYTE)((ControllerContext->TouchIrqMask |
+            ControllerContext->FunctionIrqMask[index]) & 0xFF);
+    }
+
+    //
+    // Write only the F01 control registers actually implemented by this chip
+    //
+    {
+        ULONG f01CtrlSize = 2;
+
+        if (ControllerContext->F01QueryRegisters.ProductProperties.HasAdjDoze)
+        {
+            f01CtrlSize = ControllerContext->F01QueryRegisters.ProductProperties.HasAdJDozeHold ? 5 : 4;
+        }
+
+        status = SpbWriteDataSynchronously(
+            SpbContext,
+            ControllerContext->Descriptors[index].ControlBase,
+            &controlF01,
+            f01CtrlSize
+            );
+    }
 
     if (!NT_SUCCESS(status))
     {
@@ -839,6 +861,7 @@ RmiBuildFunctionsTable(
     UCHAR address;
     int function;
     int page;
+    int irqOffset;
     NTSTATUS status;
 
 
@@ -848,6 +871,7 @@ RmiBuildFunctionsTable(
     function = 0;
     address = RMI4_FIRST_FUNCTION_ADDRESS;
     page = 0;
+    irqOffset = 0;
 
     //
     // Discover chip functions one by one
@@ -914,13 +938,26 @@ RmiBuildFunctionsTable(
         //
         else
         {
+            BYTE irqCount = ControllerContext->Descriptors[function].VersionIrq.IrqCount;
+
             Trace(
                 TRACE_LEVEL_VERBOSE,
                 TRACE_INIT,
-                "Discovered function $%x",
-                ControllerContext->Descriptors[function].Number);
+                "Discovered function $%x (irqs=%d)",
+                ControllerContext->Descriptors[function].Number,
+                irqCount);
 
             ControllerContext->FunctionOnPage[function] = page;
+            if (irqCount > 0 && irqOffset < 32)
+            {
+                ControllerContext->FunctionIrqMask[function] = ((1UL << irqCount) - 1UL) << irqOffset;
+                irqOffset += irqCount;
+            }
+            else
+            {
+                ControllerContext->FunctionIrqMask[function] = 0;
+            }
+
             function++;
             address = address - sizeof(RMI4_FUNCTION_DESCRIPTOR);
         }
@@ -961,6 +998,7 @@ RmiBuildFunctionsTable(
     // Note the total number of functions that exist
     //
     ControllerContext->FunctionCount = function;
+    ControllerContext->TotalIrqCount = (ULONG)irqOffset;
 
     Trace(
         TRACE_LEVEL_VERBOSE,
@@ -1200,7 +1238,8 @@ NTSTATUS indicating success or failure
 
 --*/
 {
-    UCHAR reportingControl[3];
+    UCHAR reportingControl[16] = { 0 };
+    ULONG regSize;
     int index;
     NTSTATUS status;
     UINT8 indexCtrl20;
@@ -1252,12 +1291,14 @@ NTSTATUS indicating success or failure
         goto exit;
     }
 
-    if (ControllerContext->ControlRegDesc.Registers[indexCtrl20].RegisterSize != sizeof(reportingControl))
+    regSize = ControllerContext->ControlRegDesc.Registers[indexCtrl20].RegisterSize;
+    if (regSize == 0 || regSize > sizeof(reportingControl))
     {
         Trace(
             TRACE_LEVEL_ERROR,
             TRACE_INIT,
-            "Unexpected F12_2D_Ctrl20 register size");
+            "Unexpected F12_2D_Ctrl20 register size (%lu)",
+            regSize);
 
         status = STATUS_INVALID_DEVICE_STATE;
         goto exit;
@@ -1269,8 +1310,8 @@ NTSTATUS indicating success or failure
     status = SpbReadDataSynchronously(
         SpbContext,
         ControllerContext->Descriptors[index].ControlBase + indexCtrl20,
-        &reportingControl,
-        sizeof(reportingControl)
+        reportingControl,
+        regSize
     );
 
     if (!NT_SUCCESS(status))
@@ -1301,8 +1342,8 @@ NTSTATUS indicating success or failure
     status = SpbWriteDataSynchronously(
         SpbContext,
         ControllerContext->Descriptors[index].ControlBase + indexCtrl20,
-        &reportingControl,
-        sizeof(reportingControl)
+        reportingControl,
+        regSize
     );
 
     if (!NT_SUCCESS(status))
@@ -1372,6 +1413,23 @@ TchStartDevice(
     }
 
     //
+    // Read and store the firmware version / F01 query properties first
+    //
+    status = RmiGetFirmwareVersion(
+        ControllerContext,
+        SpbContext);
+
+    if (!NT_SUCCESS(status))
+    {
+        Trace(
+            TRACE_LEVEL_ERROR,
+            TRACE_INIT,
+            "Could not get RMI firmware version - %!STATUS!",
+            status);
+        goto exit;
+    }
+
+    //
     // Initialize RMI function control registers
     //
     status = RmiConfigureFunctions(
@@ -1384,23 +1442,6 @@ TchStartDevice(
             TRACE_LEVEL_ERROR,
             TRACE_INIT,
             "Could not configure RMI functions - %!STATUS!",
-            status);
-        goto exit;
-    }
-
-    //
-    // Read and store the firmware version
-    //
-    status = RmiGetFirmwareVersion(
-        ControllerContext,
-        SpbContext);
-
-    if (!NT_SUCCESS(status))
-    {
-        Trace(
-            TRACE_LEVEL_ERROR,
-            TRACE_INIT,
-            "Could not get RMI firmware version - %!STATUS!",
             status);
         goto exit;
     }
@@ -1560,6 +1601,18 @@ Return Value:
 
     if (controller != NULL)
     {
+        if (controller->QueryRegDesc.Registers != NULL)
+        {
+            ExFreePoolWithTag(controller->QueryRegDesc.Registers, TOUCH_POOL_TAG_F12);
+        }
+        if (controller->ControlRegDesc.Registers != NULL)
+        {
+            ExFreePoolWithTag(controller->ControlRegDesc.Registers, TOUCH_POOL_TAG_F12);
+        }
+        if (controller->DataRegDesc.Registers != NULL)
+        {
+            ExFreePoolWithTag(controller->DataRegDesc.Registers, TOUCH_POOL_TAG_F12);
+        }
 
         if (controller->ControllerLock != NULL)
         {

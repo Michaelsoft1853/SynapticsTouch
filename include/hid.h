@@ -81,27 +81,26 @@ TchReadReport(
 		REPORT_SIZE, 0x01, /* Report Size: 1 */ \
 		INPUT, 0x02, /* Input: (Data, Var, Abs) */ \
 		REPORT_COUNT, 0x01, /* Report Count: 1 */ \
-		REPORT_SIZE, 0x03, /* Report Size: 3 */ \
-		LOGICAL_MAXIMUM, 0x03, /* Logical Maximum: 3 */ \
-		USAGE, 0x51, /* Usage: Contract Identifier */ \
+		REPORT_SIZE, 0x04, /* Report Size: 4 */ \
+		LOGICAL_MAXIMUM, 0x0f, /* Logical Maximum: 15 */ \
+		USAGE, 0x51, /* Usage: Contact Identifier */ \
 		INPUT, 0x02, /* Input: (Data, Var, Abs) */ \
 		REPORT_SIZE, 0x01, /* Report Size: 1 */ \
-		REPORT_COUNT, 0x03, /* Report Count: 3 */ \
+		REPORT_COUNT, 0x02, /* Report Count: 2 */ \
 		INPUT, 0x03, /* Input: (Const, Var, Abs) */ \
 		/* End of a byte */ \
 		/* Begin of 4 bytes */ \
-		/* Size is hard-coded at this moment */ \
-		/* This hard-coded size is designed for Lumia 950 XL */ \
+		/* Configured for LG G4 5.5" 1440x2560 display */ \
 		USAGE_PAGE, 0x01, /* Usage Page: Generic Desktop */ \
 		LOGICAL_MAXIMUM_2, 0xA0, 0x05, /* Logical Maximum: 1440 (See defintion) */ \
 		REPORT_SIZE, 0x10, /* Report Size: 0x10 (2 bytes) */ \
 		UNIT_EXPONENT, 0x0e, /* Unit exponent: -2 */ \
 		UNIT, 0x11, /* Unit: SI Length (cm) */ \
 		USAGE, 0x30, /* Usage: X */ \
-		PHYSICAL_MAXIMUM_2, 0xce, 0x02, /* Physical Maximum: 7.18 */ \
+		PHYSICAL_MAXIMUM_2, 0xad, 0x02, /* Physical Maximum: 6.85 */ \
 		REPORT_COUNT, 0x01, /* Report count: 1 */ \
 		INPUT, 0x02, /* Input: (Data, Var, Abs) */ \
-		PHYSICAL_MAXIMUM_2, 0xeb, 0x04, /* Physical Maximum: 12.59 */ \
+		PHYSICAL_MAXIMUM_2, 0xc2, 0x04, /* Physical Maximum: 12.18 */ \
 		LOGICAL_MAXIMUM_2, 0x00, 0x0a, /* Logical Maximum: 2560 (See definition) */ \
 		USAGE, 0x31, /* Usage: Y */ \
 		INPUT, 0x02, /* Input: (Data, Var, Abs) */ \
@@ -121,26 +120,26 @@ TchReadReport(
 		REPORT_SIZE, 0x01, /* Report Size: 1 */ \
 		INPUT, 0x02, /* Input: (Data, Var, Abs) */ \
 		REPORT_COUNT, 0x01, /* Report Count: 1 */ \
-		REPORT_SIZE, 0x03, /* Report Size: 3 */ \
-		LOGICAL_MAXIMUM, 0x03, /* Logical Maximum: 3 */ \
-		USAGE, 0x51, /* Usage: Contract Identifier */ \
+		REPORT_SIZE, 0x04, /* Report Size: 4 */ \
+		LOGICAL_MAXIMUM, 0x0f, /* Logical Maximum: 15 */ \
+		USAGE, 0x51, /* Usage: Contact Identifier */ \
 		INPUT, 0x02, /* Input: (Data, Var, Abs) */ \
 		REPORT_SIZE, 0x01, /* Report Size: 1 */ \
-		REPORT_COUNT, 0x03, /* Report Count: 3 */ \
+		REPORT_COUNT, 0x02, /* Report Count: 2 */ \
 		INPUT, 0x03, /* Input: (Const, Var, Abs) */ \
 		/* End of a byte */ \
 		/* Begin of 4 bytes */ \
-		/* This hard-coded size is designed for Lumia 950 XL */ \
+		/* Configured for LG G4 5.5" 1440x2560 display */ \
 		USAGE_PAGE, 0x01, /* Usage Page: Generic Desktop */ \
 		LOGICAL_MAXIMUM_2, 0xA0, 0x05, /* Logical Maximum: 1440 (See defintion) */ \
 		REPORT_SIZE, 0x10, /* Report Size: 0x10 (2 bytes) */ \
 		UNIT_EXPONENT, 0x0e, /* Unit exponent: -2 */ \
 		UNIT, 0x11, /* Unit: SI Length (cm) */ \
 		USAGE, 0x30, /* Usage: X */ \
-		PHYSICAL_MAXIMUM_2, 0xce, 0x02, /* Physical Maximum: 7.18 */ \
+		PHYSICAL_MAXIMUM_2, 0xad, 0x02, /* Physical Maximum: 6.85 */ \
 		REPORT_COUNT, 0x01, /* Report count: 1 */ \
 		INPUT, 0x02, /* Input: (Data, Var, Abs) */ \
-		PHYSICAL_MAXIMUM_2, 0xeb, 0x04, /* Physical Maximum: 12.59 */ \
+		PHYSICAL_MAXIMUM_2, 0xc2, 0x04, /* Physical Maximum: 12.18 */ \
 		LOGICAL_MAXIMUM_2, 0x00, 0x0a, /* Logical Maximum: 2560 (See definition) */ \
 		USAGE, 0x31, /* Usage: Y */ \
 		INPUT, 0x02, /* Input: (Data, Var, Abs) */ \

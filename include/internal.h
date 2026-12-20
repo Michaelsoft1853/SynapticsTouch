@@ -30,9 +30,11 @@ typedef struct _DEVICE_EXTENSION
     BOOLEAN ServiceInterruptsAfterD0Entry;
     
     //
-    // Spb (I2C) related members used for the lifetime of the device
+    // Spb (I2C) and GPIO related members used for the lifetime of the device
     //
     SPB_CONTEXT I2CContext;
+    LARGE_INTEGER ResetGpioResHubId;
+    BOOLEAN HasResetGpio;
 
     //
     // Test related

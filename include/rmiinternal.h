@@ -55,7 +55,7 @@
 #define RMI4_F34_FLASH_MEMORY_MANAGEMENT  0x34
 #define RMI4_F54_TEST_REPORTING           0x54
 
-#define RMI4_MAX_FUNCTIONS                10
+#define RMI4_MAX_FUNCTIONS                32
 #define RMI4_MAX_TOUCHES                  32
 
 typedef struct _RMI4_FUNCTION_DESCRIPTOR
@@ -480,6 +480,10 @@ typedef struct _RMI4_CONTROLLER_CONTEXT
     int FunctionCount;
     RMI4_FUNCTION_DESCRIPTOR Descriptors[RMI4_MAX_FUNCTIONS];
     int FunctionOnPage[RMI4_MAX_FUNCTIONS];
+    ULONG FunctionIrqMask[RMI4_MAX_FUNCTIONS];
+    ULONG TouchIrqMask;
+    ULONG ButtonIrqMask;
+    ULONG TotalIrqCount;
     int CurrentPage;
 
     ULONG InterruptStatus;

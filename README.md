@@ -1,4 +1,4 @@
-Synaptics Touch Controller Driver for Lumia 950 XL
+Synaptics Touch Controller Driver for LG G4
 ======================
 
 [![Build Status (Visual Studio Team Services)](https://ligstd.visualstudio.com/Apple%20PTP%20Trackpad/_apis/build/status/SynapticsTouch%20CI%20Build)](https://ligstd.visualstudio.com/Apple%20PTP%20Trackpad/_build/latest?definitionId=41)

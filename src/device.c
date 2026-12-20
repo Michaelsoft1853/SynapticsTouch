@@ -7,6 +7,7 @@
 #include <device.h>
 #include <spb.h>
 #include <idle.h>
+#include <gpio.h>
 #include <device.tmh>
 
 #ifdef ALLOC_PRAGMA
@@ -45,6 +46,8 @@ OnInterruptIsr(
     NTSTATUS status;
     WDFREQUEST request;
     BOOLEAN servicingComplete;
+    BOOLEAN hadData;
+    ULONG drainPass;
     PTP_REPORT hidReportFromDriver;
     PPTP_REPORT hidReportRequestBuffer;
     size_t hidReportRequestBufferLength;
@@ -52,7 +55,6 @@ OnInterruptIsr(
     UNREFERENCED_PARAMETER(MessageID);
 
     status = STATUS_SUCCESS;
-    servicingComplete = FALSE;
     devContext = GetDeviceContext(WdfInterruptGetDevice(Interrupt));
     request = NULL;
 
@@ -66,96 +68,106 @@ OnInterruptIsr(
         goto exit;
     }
 
-    
     //
-    // Service the device interrupt
+    // Service the device interrupt. Re-check F01 interrupt status after
+    // servicing data so edge-triggered ACPI GpioInt configurations never
+    // leave the active-low ATTN line asserted when returning from ISR.
     //
-    while (servicingComplete == FALSE)
+    drainPass = 0;
+    do
     {
-        //
-        // Service touch interrupts. Success indicates we have a report
-        // to complete to Hid. ServicingComplete indicates another report
-        // is required to continue servicing this interrupt.
-        //
-        if (!NT_SUCCESS(TchServiceInterrupts(
-            devContext->TouchContext,
-            &devContext->I2CContext,
-            &hidReportFromDriver,
-            devContext->InputMode,
-            &servicingComplete)))
+        servicingComplete = FALSE;
+        hadData = FALSE;
+
+        while (servicingComplete == FALSE)
         {
             //
-            // hidReportFromDriver was not filled
+            // Service touch interrupts. Success indicates we have a report
+            // to complete to Hid. ServicingComplete indicates another report
+            // is required to continue servicing this interrupt.
             //
-            continue;
-        }
-
-        //
-        // Complete a HIDClass request if one is available
-        //
-        status = WdfIoQueueRetrieveNextRequest(
-            devContext->PingPongQueue,
-            &request);
-
-        if (!NT_SUCCESS(status))
-        {
-            Trace(
-                TRACE_LEVEL_ERROR,
-                TRACE_REPORTING,
-                "No request pending from HIDClass, ignoring report - %!STATUS!",
-                status);
-
-
-
-            continue;
-        }
-
-        //
-        // Validate an output buffer was provided
-        //
-        status = WdfRequestRetrieveOutputBuffer(
-            request,
-            sizeof(PTP_REPORT),
-            &hidReportRequestBuffer,
-            &hidReportRequestBufferLength);
-
-        if (!NT_SUCCESS(status))
-        {
-            Trace(
-                TRACE_LEVEL_VERBOSE,
-                TRACE_SAMPLES,
-                "Error retrieving HID read request output buffer - %!STATUS!",
-                status);
-        }
-        else
-        {
-            //
-            // Validate the size of the output buffer
-            //
-            if (hidReportRequestBufferLength < sizeof(PTP_REPORT))
+            if (!NT_SUCCESS(TchServiceInterrupts(
+                devContext->TouchContext,
+                &devContext->I2CContext,
+                &hidReportFromDriver,
+                devContext->InputMode,
+                &servicingComplete)))
             {
-                status = STATUS_BUFFER_TOO_SMALL;
-    
+                //
+                // hidReportFromDriver was not filled
+                //
+                continue;
+            }
+
+            hadData = TRUE;
+
+            //
+            // Complete a HIDClass request if one is available
+            //
+            status = WdfIoQueueRetrieveNextRequest(
+                devContext->PingPongQueue,
+                &request);
+
+            if (!NT_SUCCESS(status))
+            {
+                Trace(
+                    TRACE_LEVEL_ERROR,
+                    TRACE_REPORTING,
+                    "No request pending from HIDClass, ignoring report - %!STATUS!",
+                    status);
+
+                continue;
+            }
+
+            //
+            // Validate an output buffer was provided
+            //
+            status = WdfRequestRetrieveOutputBuffer(
+                request,
+                sizeof(PTP_REPORT),
+                &hidReportRequestBuffer,
+                &hidReportRequestBufferLength);
+
+            if (!NT_SUCCESS(status))
+            {
                 Trace(
                     TRACE_LEVEL_VERBOSE,
                     TRACE_SAMPLES,
-                    "Error HID read request buffer is too small (%I64x bytes) - %!STATUS!",
-                    hidReportRequestBufferLength,
+                    "Error retrieving HID read request output buffer - %!STATUS!",
                     status);
             }
             else
             {
-                RtlCopyMemory(
-                    hidReportRequestBuffer,
-                    &hidReportFromDriver,
-                    sizeof(PTP_REPORT));
+                //
+                // Validate the size of the output buffer
+                //
+                if (hidReportRequestBufferLength < sizeof(PTP_REPORT))
+                {
+                    status = STATUS_BUFFER_TOO_SMALL;
+        
+                    Trace(
+                        TRACE_LEVEL_VERBOSE,
+                        TRACE_SAMPLES,
+                        "Error HID read request buffer is too small (%I64x bytes) - %!STATUS!",
+                        hidReportRequestBufferLength,
+                        status);
+                }
+                else
+                {
+                    RtlCopyMemory(
+                        hidReportRequestBuffer,
+                        &hidReportFromDriver,
+                        sizeof(PTP_REPORT));
 
-                WdfRequestSetInformation(request, sizeof(PTP_REPORT));
+                    WdfRequestSetInformation(request, sizeof(PTP_REPORT));
+                }
             }
+
+            WdfRequestComplete(request, status);
         }
 
-        WdfRequestComplete(request, status);
-    }
+        drainPass++;
+    } while (hadData != FALSE && drainPass < 8);
 
 exit:
     return TRUE;
@@ -262,6 +274,146 @@ Return Value:
     return status;
 }
     
+static
+NTSTATUS
+TchResetDeviceViaGpio(
+    IN WDFDEVICE FxDevice,
+    IN PDEVICE_EXTENSION DevContext
+    )
+{
+    NTSTATUS status;
+    WDFIOTARGET gpioTarget;
+    WDF_OBJECT_ATTRIBUTES objectAttributes;
+    WDF_IO_TARGET_OPEN_PARAMS openParams;
+    UNICODE_STRING gpioDeviceName;
+    WCHAR gpioDeviceNameBuffer[RESOURCE_HUB_PATH_SIZE];
+    WDF_MEMORY_DESCRIPTOR inputDescriptor;
+    BYTE pinValue;
+    ULONG_PTR bytesReturned;
+    LARGE_INTEGER delayInterval;
+
+    gpioTarget = NULL;
+
+    if (!DevContext->HasResetGpio)
+    {
+        return STATUS_SUCCESS;
+    }
+
+    WDF_OBJECT_ATTRIBUTES_INIT(&objectAttributes);
+    objectAttributes.ParentObject = FxDevice;
+
+    status = WdfIoTargetCreate(FxDevice, &objectAttributes, &gpioTarget);
+    if (!NT_SUCCESS(status))
+    {
+        Trace(
+            TRACE_LEVEL_WARNING,
+            TRACE_INIT,
+            "Error creating GPIO IoTarget - %!STATUS!",
+            status);
+        return status;
+    }
+
+    RtlInitEmptyUnicodeString(
+        &gpioDeviceName,
+        gpioDeviceNameBuffer,
+        sizeof(gpioDeviceNameBuffer));
+
+    status = RESOURCE_HUB_CREATE_PATH_FROM_ID(
+        &gpioDeviceName,
+        DevContext->ResetGpioResHubId.LowPart,
+        DevContext->ResetGpioResHubId.HighPart);
+
+    if (!NT_SUCCESS(status))
+    {
+        Trace(
+            TRACE_LEVEL_WARNING,
+            TRACE_INIT,
+            "Error creating GPIO resource hub path - %!STATUS!",
+            status);
+        goto exit;
+    }
+
+    WDF_IO_TARGET_OPEN_PARAMS_INIT_OPEN_BY_NAME(
+        &openParams,
+        &gpioDeviceName,
+        (GENERIC_READ | GENERIC_WRITE));
+    openParams.ShareAccess = FILE_SHARE_READ | FILE_SHARE_WRITE;
+    openParams.CreateDisposition = FILE_OPEN;
+    openParams.FileAttributes = FILE_ATTRIBUTE_NORMAL;
+
+    status = WdfIoTargetOpen(gpioTarget, &openParams);
+    if (!NT_SUCCESS(status))
+    {
+        Trace(
+            TRACE_LEVEL_WARNING,
+            TRACE_INIT,
+            "Error opening reset GPIO target - %!STATUS!",
+            status);
+        goto exit;
+    }
+
+    //
+    // Assert reset low for 5 ms, then release high and wait 200 ms for the
+    // Synaptics controller to finish booting (matches UEFI power-up timing).
+    //
+    pinValue = 0;
+    WDF_MEMORY_DESCRIPTOR_INIT_BUFFER(&inputDescriptor, &pinValue, sizeof(pinValue));
+    status = WdfIoTargetSendIoctlSynchronously(
+        gpioTarget,
+        NULL,
+        IOCTL_GPIO_WRITE_PINS,
+        &inputDescriptor,
+        NULL,
+        NULL,
+        &bytesReturned);
+
+    if (!NT_SUCCESS(status))
+    {
+        Trace(
+            TRACE_LEVEL_WARNING,
+            TRACE_INIT,
+            "Error driving reset GPIO low - %!STATUS!",
+            status);
+        goto exit;
+    }
+
+    delayInterval.QuadPart = -5 * 10000LL;
+    KeDelayExecutionThread(KernelMode, FALSE, &delayInterval);
+
+    pinValue = 1;
+    WDF_MEMORY_DESCRIPTOR_INIT_BUFFER(&inputDescriptor, &pinValue, sizeof(pinValue));
+    status = WdfIoTargetSendIoctlSynchronously(
+        gpioTarget,
+        NULL,
+        IOCTL_GPIO_WRITE_PINS,
+        &inputDescriptor,
+        NULL,
+        NULL,
+        &bytesReturned);
+
+    if (!NT_SUCCESS(status))
+    {
+        Trace(
+            TRACE_LEVEL_WARNING,
+            TRACE_INIT,
+            "Error driving reset GPIO high - %!STATUS!",
+            status);
+        goto exit;
+    }
+
+    delayInterval.QuadPart = -200 * 10000LL;
+    KeDelayExecutionThread(KernelMode, FALSE, &delayInterval);
+
+exit:
+    if (gpioTarget != NULL)
+    {
+        WdfIoTargetClose(gpioTarget);
+        WdfObjectDelete(gpioTarget);
+    }
+
+    return status;
+}
+
 NTSTATUS
 OnPrepareHardware(
     IN WDFDEVICE FxDevice,
@@ -302,8 +454,9 @@ OnPrepareHardware(
     devContext = GetDeviceContext(FxDevice);
 
     //
-    // Get the resouce hub connection ID for our I2C driver
+    // Get the resource hub connection ID for our I2C driver and optional reset GPIO
     //
+    devContext->HasResetGpio = FALSE;
     resourceCount = WdfCmResourceListGetCount(FxResourcesTranslated);
 
     for (i=0; i < resourceCount; i++)
@@ -320,6 +473,17 @@ OnPrepareHardware(
                 res->u.Connection.IdHighPart;
 
             status = STATUS_SUCCESS;
+        }
+        else if (res->Type == CmResourceTypeConnection &&
+            res->u.Connection.Class == CM_RESOURCE_CONNECTION_CLASS_GPIO &&
+            res->u.Connection.Type == CM_RESOURCE_CONNECTION_TYPE_GPIO_IO &&
+            !devContext->HasResetGpio)
+        {
+            devContext->ResetGpioResHubId.LowPart =
+                res->u.Connection.IdLowPart;
+            devContext->ResetGpioResHubId.HighPart =
+                res->u.Connection.IdHighPart;
+            devContext->HasResetGpio = TRUE;
         }
     }
 
@@ -384,6 +548,22 @@ OnPrepareHardware(
         goto exit;
     }
     
+    //
+    // Hardware-reset the touch controller via GPIO if ACPI exposes GpioIo
+    //
+    if (devContext->HasResetGpio)
+    {
+        NTSTATUS resetStatus = TchResetDeviceViaGpio(FxDevice, devContext);
+        if (!NT_SUCCESS(resetStatus))
+        {
+            Trace(
+                TRACE_LEVEL_WARNING,
+                TRACE_INIT,
+                "GPIO reset failed (%!STATUS!), continuing with existing controller state",
+                resetStatus);
+        }
+    }
+
     //
     // Start the controller
     //

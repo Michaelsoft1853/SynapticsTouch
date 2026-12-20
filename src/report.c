@@ -10,10 +10,10 @@
 
 const USHORT gOEMVendorID = 0x7379;    // "sy"
 const USHORT gOEMProductID = 0x726D;    // "rm"
-const USHORT gOEMVersionID = 3400;
+const USHORT gOEMVersionID = 3320;
 
 const PWSTR gpwstrManufacturerID = L"Synaptics";
-const PWSTR gpwstrProductID = L"3400";
+const PWSTR gpwstrProductID = L"S3320";
 const PWSTR gpwstrSerialNumber = L"4";
 
 NTSTATUS
@@ -127,10 +127,13 @@ Return Value:
 	{
 		for (i = 0; i < controller->MaxFingers; i++)
 		{
-			switch (data1[0]) 
+			switch (data1[0] & 0x0F) 
 			{
 			case RMI_F12_OBJECT_FINGER:
 			case RMI_F12_OBJECT_STYLUS:
+			case RMI_F12_OBJECT_GLOVED_FINGER:
+			case RMI_F12_OBJECT_NARROW_OBJECT:
+			case RMI_F12_OBJECT_SMALL_OBJECT:
 				fingerStatus[i] = RMI4_FINGER_STATE_PRESENT_WITH_ACCURATE_POS;
 				fingers++;
 				break;
@@ -583,8 +586,12 @@ Return Value:
 {
     NTSTATUS status = STATUS_NO_DATA_DETECTED;
     RMI4_CONTROLLER_CONTEXT* controller;
+    ULONG touchIrqMask;
+    ULONG buttonIrqMask;
 
     controller = (RMI4_CONTROLLER_CONTEXT*) ControllerContext;
+    touchIrqMask = controller->TouchIrqMask ? controller->TouchIrqMask : RMI4_INTERRUPT_BIT_2D_TOUCH;
+    buttonIrqMask = controller->ButtonIrqMask ? controller->ButtonIrqMask : RMI4_INTERRUPT_BIT_0D_CAP_BUTTON;
 
     NT_ASSERT(ServicingComplete != NULL);
 
@@ -621,22 +628,22 @@ Return Value:
     // Driver only services 0D cap button and 2D touch messages currently
     //
     if (controller->InterruptStatus & 
-        ~(RMI4_INTERRUPT_BIT_0D_CAP_BUTTON | RMI4_INTERRUPT_BIT_2D_TOUCH))
+        ~(buttonIrqMask | touchIrqMask))
     {
         Trace(
             TRACE_LEVEL_WARNING,
             TRACE_INTERRUPT,
             "Ignoring following interrupt flags - %!STATUS!",
             controller->InterruptStatus & 
-                ~(RMI4_INTERRUPT_BIT_0D_CAP_BUTTON | 
-                RMI4_INTERRUPT_BIT_2D_TOUCH));
+                ~(buttonIrqMask | 
+                touchIrqMask));
 
         //
         // Mask away flags we don't service
         //
         controller->InterruptStatus &=
-            (RMI4_INTERRUPT_BIT_0D_CAP_BUTTON | 
-            RMI4_INTERRUPT_BIT_2D_TOUCH);
+            (buttonIrqMask | 
+            touchIrqMask);
     }
 
     //
@@ -648,7 +655,7 @@ Return Value:
     //
     // Service a touch data event if indicated by hardware 
     //
-    if (controller->InterruptStatus & RMI4_INTERRUPT_BIT_2D_TOUCH)
+    if (controller->InterruptStatus & touchIrqMask)
     {
         BOOLEAN pendingTouches = FALSE;
 
@@ -664,7 +671,7 @@ Return Value:
         //
         if (pendingTouches == FALSE)
         {
-            controller->InterruptStatus &= ~RMI4_INTERRUPT_BIT_2D_TOUCH;
+            controller->InterruptStatus &= ~touchIrqMask;
         }
 
         //

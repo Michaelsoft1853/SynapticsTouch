@@ -169,8 +169,10 @@ Return Value:
 {    
     RMI4_CONTROLLER_CONTEXT* controller;
     NTSTATUS status;
+    ULONG interruptStatus;
 
     controller = (RMI4_CONTROLLER_CONTEXT*) ControllerContext;
+    interruptStatus = 0;
 
     //
     // Check if we were already on
@@ -197,6 +199,13 @@ Return Value:
             TRACE_POWER,
             "Error waking touch controller - %!STATUS!",
             status);
+    }
+    else
+    {
+        //
+        // Clear any pending interrupts so edge-triggered GpioInt sees new edges
+        //
+        RmiCheckInterrupts(controller, SpbContext, &interruptStatus);
     }
 
 exit:
